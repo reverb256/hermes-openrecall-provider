@@ -289,7 +289,7 @@ def decrypt_entry(key: bytes, entry_key: str, b64: str) -> str:
     try:
         return aes.decrypt(nonce, rest, aad).decode("utf-8")
     except Exception as standard_error:
-        if len(rest) < 2 * TAG_LEN:
+        if len(rest) < TAG_LEN:
             raise standard_error
         canonical = rest[TAG_LEN:] + rest[:TAG_LEN]
         try:

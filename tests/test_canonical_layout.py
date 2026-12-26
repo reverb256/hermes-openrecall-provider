@@ -29,6 +29,17 @@ def test_decrypts_upstream_canonical_tag_middle_layout():
     assert decrypt_entry(key, "entry.md", canonical) == plaintext
 
 
+def test_decrypts_canonical_layout_with_short_plaintext():
+    key = _derive_key("layout-pass", "user:layout", "openrecall:")
+    plaintext = "short check"
+    tag_last = base64.b64decode(encrypt_entry(key, "entry.md", plaintext))
+    nonce = tag_last[1:13]
+    ciphertext = tag_last[13:-16]
+    tag = tag_last[-16:]
+    canonical = base64.b64encode(bytes([1]) + nonce + tag + ciphertext).decode("ascii")
+    assert decrypt_entry(key, "entry.md", canonical) == plaintext
+
+
 def test_still_decrypts_provider_tag_last_layout():
     key = _derive_key("layout-pass", "user:layout", "openrecall:")
     plaintext = "entry written by the provider"
