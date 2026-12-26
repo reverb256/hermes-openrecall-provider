@@ -17,7 +17,8 @@ Encryption (matches ``client/crypto.ts`` byte-for-byte):
   KDF   scrypt(passphrase, salt=sha256('<prefix>'+ns), N=1<<15, r=8, p=1, dklen=32)
         prefix is 'openrecall:' for new writes; 'memlawb:' still decrypts legacy entries
   CIPH  AES-256-GCM, AAD = entryKey, nonce = HMAC-SHA256(key, entryKey||0x00||pt)[:12]
-  LAY   [0x01 version][12-byte nonce][16-byte tag][ciphertext], base64
+  LAY   writes: [0x01 version][12-byte nonce][ciphertext][16-byte tag], base64 (standard AESGCM)
+        reads also accept upstream client/crypto.ts: [0x01][12-byte nonce][16-byte tag][ciphertext]
 """
 
 from __future__ import annotations
@@ -268,7 +269,12 @@ def encrypt_entry(key: bytes, entry_key: str, plaintext: str) -> str:
 
 
 def decrypt_entry(key: bytes, entry_key: str, b64: str) -> str:
-    """Decrypt a base64 ciphertext blob -> plaintext. Raises on tamper / wrong key."""
+    """Decrypt a base64 ciphertext blob -> plaintext. Raises on tamper / wrong key.
+
+    Reads both blob layouts: the standard AES-GCM ``ciphertext||tag`` this
+    provider writes, and the upstream TypeScript client's ``tag||ciphertext``
+    layout (same nonce, key and AAD; only the tag position differs).
+    """
     if not _HAS_CRYPTO:
         raise OpenRecallError("cryptography package required for openrecall decryption")
     blob = base64.b64decode(b64)
@@ -276,8 +282,20 @@ def decrypt_entry(key: bytes, entry_key: str, b64: str) -> str:
         raise ValueError("ciphertext too short")
     if blob[0] != VERSION:
         raise ValueError(f"unsupported ciphertext version {blob[0]}")
-    nonce, tag, body = blob[1:1 + NONCE_LEN], blob[1 + NONCE_LEN:1 + NONCE_LEN + TAG_LEN], blob[1 + NONCE_LEN + TAG_LEN:]
-    return AESGCM(key).decrypt(nonce, tag + body, entry_key.encode("utf-8")).decode("utf-8")
+    nonce = blob[1:1 + NONCE_LEN]
+    rest = blob[1 + NONCE_LEN:]
+    aad = entry_key.encode("utf-8")
+    aes = AESGCM(key)
+    try:
+        return aes.decrypt(nonce, rest, aad).decode("utf-8")
+    except Exception as standard_error:
+        if len(rest) < 2 * TAG_LEN:
+            raise standard_error
+        canonical = rest[TAG_LEN:] + rest[:TAG_LEN]
+        try:
+            return aes.decrypt(nonce, canonical, aad).decode("utf-8")
+        except Exception:
+            raise standard_error
 
 
 class OpenRecallClient:
